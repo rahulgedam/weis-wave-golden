@@ -1,0 +1,66 @@
+//@version=5
+indicator('Weis Wave Volume (ZZ Synced)', shorttitle='WWV Sync', overlay=false, timeframe='')
+
+methodtype    = input.string(defval='ATR', options=['ATR', 'Traditional', 'Part of Price'], title='Renko Assignment Method')
+methodvalue   = input.float(defval=14.0, minval=0, title='Value')
+pricesource   = input.string(defval='Close', options=['Close', 'Open / Close', 'High / Low'], title='Price Source')
+useTrueRange  = input.string(defval='Auto', options=['Always', 'Auto', 'Never'], title='Use True Range instead of Volume')
+normalize     = input(defval=false, title='Normalize')
+isOscillating = input(defval=false, title='Oscillating (Downwaves Negative)')
+showLive      = input(defval=true, title='Show faint active wave bar?')
+
+useClose     = pricesource == 'Close'
+useOpenClose = pricesource == 'Open / Close' or useClose
+volBase      = useTrueRange == 'Always' or (useTrueRange == 'Auto' and na(volume)) ? ta.tr : nz(volume)
+
+op = useClose ? close : open
+hi = useOpenClose ? (close >= op ? close : op) : high
+lo = useOpenClose ? (close <= op ? close : op) : low
+
+float stepSize = methodvalue
+if methodtype == 'ATR'
+    stepSize := ta.atr(math.round(methodvalue))
+if methodtype == 'Part of Price'
+    stepSize := close / methodvalue
+
+var float currclose = na
+float prevclose = nz(currclose[1])
+float prevhigh  = prevclose + stepSize
+float prevlow   = prevclose - stepSize
+currclose := hi > prevhigh ? hi : lo < prevlow ? lo : prevclose
+
+var int direction = 0
+direction := currclose > prevclose ? 1 : currclose < prevclose ? -1 : nz(direction[1])
+bool dirChanged = ta.change(direction) != 0
+
+var float cumVol   = 0.0
+var int   barcount = 0
+
+float completedVal = na
+int   completedDir = 0
+
+if dirChanged and direction != 0
+    // Snapshot the leg that just ended (matches WWV ZZ label)
+    float prevRes = barcount > 0 and normalize ? cumVol / barcount : cumVol
+    completedDir  := direction > 0 ? -1 : 1
+    completedVal  := (isOscillating and completedDir < 0) ? -prevRes : prevRes
+
+    // Start new wave with current bar's volume (matches WWV ZZ reset)
+    cumVol   := volBase
+    barcount := 1
+else
+    cumVol   += volBase
+    barcount += 1
+
+float liveRaw = normalize and barcount > 0 ? cumVol / barcount : cumVol
+float liveVal = (isOscillating and direction < 0) ? -liveRaw : liveRaw
+
+// Completed wave totals (synced to Zig Zag pivots)
+plot(completedDir == 1 ? completedVal : na, title='Completed Up Wave', color=color.teal, style=plot.style_columns, linewidth=3)
+plot(completedDir == -1 ? completedVal : na, title='Completed Down Wave', color=color.maroon, style=plot.style_columns, linewidth=3)
+
+// Optional faint active leg so you can watch accumulation before a flip
+plot(showLive and direction > 0 ? liveVal : na, title='Active Up Wave', color=color.new(color.green, 75), style=plot.style_histogram, linewidth=2)
+plot(showLive and direction < 0 ? liveVal : na, title='Active Down Wave', color=color.new(color.red, 75), style=plot.style_histogram, linewidth=2)
+
+hline(0, 'Zero', color=color.gray, linestyle=hline.style_dotted)

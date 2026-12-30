@@ -1,0 +1,97 @@
+//@version=5
+indicator('Weis Wave Volume Zig Zag', shorttitle='WWV ZZ', overlay=true, max_lines_count=500, max_labels_count=500)
+
+methodtype   = input.string(defval='ATR', options=['ATR', 'Traditional', 'Part of Price'], title='Renko Assignment Method')
+methodvalue  = input.float(defval=14.0, minval=0, title='Value')
+pricesource  = input.string(defval='Close', options=['Close', 'Open / Close', 'High / Low'], title='Price Source')
+useTrueRange = input.string(defval='Auto', options=['Always', 'Auto', 'Never'], title='Use True Range instead of Volume')
+normalize    = input(defval=false, title='Normalize')
+showVolLbl   = input(defval=true, title='Show wave volume labels?')
+maxSwings    = input.int(defval=120, minval=10, maxval=500, title='Keep Last N Waves')
+
+useClose     = pricesource == 'Close'
+useOpenClose = pricesource == 'Open / Close' or useClose
+volBase      = useTrueRange == 'Always' or (useTrueRange == 'Auto' and na(volume)) ? ta.tr : nz(volume)
+
+op = useClose ? close : open
+hi = useOpenClose ? (close >= op ? close : op) : high
+lo = useOpenClose ? (close <= op ? close : op) : low
+
+float stepSize = methodvalue
+if methodtype == 'ATR'
+    stepSize := ta.atr(math.round(methodvalue))
+if methodtype == 'Part of Price'
+    stepSize := close / methodvalue
+
+var float currclose = na
+float prevclose = nz(currclose[1])
+float prevhigh  = prevclose + stepSize
+float prevlow   = prevclose - stepSize
+currclose := hi > prevhigh ? hi : lo < prevlow ? lo : prevclose
+
+var int direction = 0
+direction := currclose > prevclose ? 1 : currclose < prevclose ? -1 : nz(direction[1])
+bool dirChanged = ta.change(direction) != 0
+
+var float cumVol     = 0.0
+var int   barcount   = 0
+var int   legStart   = bar_index
+var float legAnchor  = close
+var float legExtreme = close
+var int   legExtBar  = bar_index
+var line  activeLine = na
+var line[] linesArr  = array.new<line>()
+var label[] lblsArr  = array.new<label>()
+
+f_trim() =>
+    while array.size(linesArr) > maxSwings
+        line.delete(array.shift(linesArr))
+    while array.size(lblsArr) > maxSwings
+        label.delete(array.shift(lblsArr))
+
+f_fmt(float v) =>
+    v >= 1e7 ? str.tostring(v / 1e7, '#.##') + 'Cr' :
+     v >= 1e5 ? str.tostring(v / 1e5, '#.##') + 'L' :
+     v >= 1e3 ? str.tostring(v / 1e3, '#.#') + 'K' :
+     str.tostring(v, '#.##')
+
+if barstate.isfirst
+    legStart   := bar_index
+    legAnchor  := close
+    legExtreme := close
+    legExtBar  := bar_index
+    activeLine := line.new(legStart, legAnchor, bar_index, close, color=color.teal, width=2)
+    array.push(linesArr, activeLine)
+
+if dirChanged and direction != 0
+    float prevRes = barcount > 0 and normalize ? cumVol / barcount : cumVol
+    if showVolLbl and bar_index > legStart
+        color lblCol = direction > 0 ? color.maroon : color.teal
+        if direction > 0
+            array.push(lblsArr, label.new(legExtBar, legExtreme, '▼ ' + f_fmt(prevRes), style=label.style_label_up, color=lblCol, textcolor=color.white, size=size.tiny))
+        else
+            array.push(lblsArr, label.new(legExtBar, legExtreme, '▲ ' + f_fmt(prevRes), style=label.style_label_down, color=lblCol, textcolor=color.white, size=size.tiny))
+
+    legStart   := legExtBar
+    legAnchor  := legExtreme
+    legExtreme := close
+    legExtBar  := bar_index
+    cumVol     := volBase
+    barcount   := 1
+    color segCol = direction > 0 ? color.teal : color.maroon
+    activeLine := line.new(legStart, legAnchor, bar_index, close, color=segCol, width=2)
+    array.push(linesArr, activeLine)
+    f_trim()
+else
+    cumVol   := cumVol + volBase
+    barcount += 1
+
+if direction > 0 and high >= legExtreme
+    legExtreme := high
+    legExtBar  := bar_index
+if direction < 0 and low <= legExtreme
+    legExtreme := low
+    legExtBar  := bar_index
+
+if not na(activeLine)
+    line.set_xy2(activeLine, legExtBar, legExtreme)
